@@ -1,6 +1,5 @@
 import math
 import random
-import sys
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
@@ -62,6 +61,14 @@ class Target:
         self.hit_timer = 0.0
 
 
+@dataclass
+class Tracer:
+    start: pygame.Vector3
+    end: pygame.Vector3
+    ttl: float
+    max_ttl: float
+
+
 class FPSGame:
     def __init__(self) -> None:
         pygame.init()
@@ -86,6 +93,7 @@ class FPSGame:
         self.shake_timer = 0.0
         self.flash_timer = 0.0
         self.targets: List[Target] = self._spawn_targets()
+        self.tracers: List[Tracer] = []
 
     def _spawn_targets(self) -> List[Target]:
         targets: List[Target] = []
@@ -121,8 +129,8 @@ class FPSGame:
                 self._fire()
 
         mouse_dx, mouse_dy = pygame.mouse.get_rel()
-        self.yaw += mouse_dx * MOUSE_SENSITIVITY
-        self.pitch -= mouse_dy * MOUSE_SENSITIVITY
+        self.yaw -= mouse_dx * MOUSE_SENSITIVITY
+        self.pitch += mouse_dy * MOUSE_SENSITIVITY
         self.pitch = max(-MAX_PITCH, min(MAX_PITCH, self.pitch))
 
     def _update(self, dt: float) -> None:
@@ -155,19 +163,21 @@ class FPSGame:
         if self.flash_timer > 0:
             self.flash_timer = max(0.0, self.flash_timer - dt)
 
+        for tracer in list(self.tracers):
+            tracer.ttl = max(0.0, tracer.ttl - dt)
+            if tracer.ttl <= 0.0:
+                self.tracers.remove(tracer)
+
     def _camera_basis(self) -> Tuple[pygame.Vector3, pygame.Vector3]:
         yaw_rad = math.radians(self.yaw)
-        pitch_rad = math.radians(self.pitch)
         forward = pygame.Vector3(
-            math.cos(pitch_rad) * math.sin(yaw_rad),
-            math.sin(pitch_rad),
-            -math.cos(pitch_rad) * math.cos(yaw_rad),
+            math.sin(yaw_rad),
+            0.0,
+            -math.cos(yaw_rad),
         )
-        forward.x, forward.z = forward.x, forward.z
-        forward.y = 0.0
         if forward.length_squared() > 0:
             forward = forward.normalize()
-        right = forward.cross(pygame.Vector3(0, 1, 0)).normalize()
+        right = pygame.Vector3(forward.z, 0.0, -forward.x)
         return forward, right
 
     def _view_direction(self) -> pygame.Vector3:
@@ -182,11 +192,15 @@ class FPSGame:
     def _fire(self) -> None:
         origin = self.position.copy()
         direction = self._view_direction()
-        hit_target = raycast_targets(origin, direction, self.targets)
+        hit_target, hit_point = raycast_targets(origin, direction, self.targets)
+        tracer_end = hit_point if hit_point is not None else origin + direction * 60.0
+        self.tracers.append(
+            Tracer(start=origin, end=tracer_end, ttl=0.12, max_ttl=0.12)
+        )
         if hit_target is None:
             return
-        hit_target.hit_timer = 0.15
         hit_target.respawn()
+        hit_target.hit_timer = 0.15
         self.score += hit_target.score_value
         if hit_target.score_value < 0:
             self.shake_timer = 0.2
@@ -210,6 +224,7 @@ class FPSGame:
         draw_floor()
         for target in self.targets:
             draw_cube(target)
+        draw_tracers(self.tracers)
 
         draw_crosshair()
         draw_score(self.score)
@@ -332,6 +347,17 @@ def draw_score(score: int) -> None:
     glMatrixMode(GL_MODELVIEW)
 
 
+def draw_tracers(tracers: List[Tracer]) -> None:
+    glLineWidth(3.0)
+    glBegin(GL_LINES)
+    for tracer in tracers:
+        alpha = tracer.ttl / tracer.max_ttl if tracer.max_ttl > 0 else 0.0
+        glColor4f(1.0, 0.9, 0.4, alpha)
+        glVertex3f(tracer.start.x, tracer.start.y, tracer.start.z)
+        glVertex3f(tracer.end.x, tracer.end.y, tracer.end.z)
+    glEnd()
+
+
 def draw_screen_flash() -> None:
     glMatrixMode(GL_PROJECTION)
     glPushMatrix()
@@ -366,7 +392,7 @@ def raycast_targets(
     origin: pygame.Vector3,
     direction: pygame.Vector3,
     targets: List[Target],
-) -> Optional[Target]:
+) -> Tuple[Optional[Target], Optional[pygame.Vector3]]:
     closest_target = None
     closest_distance = float("inf")
     for target in targets:
@@ -374,7 +400,10 @@ def raycast_targets(
         if hit and distance < closest_distance:
             closest_distance = distance
             closest_target = target
-    return closest_target
+    if closest_target is None:
+        return None, None
+    hit_point = origin + direction * closest_distance
+    return closest_target, hit_point
 
 
 def ray_aabb_intersection(
