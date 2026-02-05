@@ -18,6 +18,7 @@ from OpenGL.GL import (
     glClearColor,
     glColor4f,
     glDrawPixels,
+    glDisable,
     glEnable,
     glEnd,
     glLineWidth,
@@ -129,8 +130,8 @@ class FPSGame:
                 self._fire()
 
         mouse_dx, mouse_dy = pygame.mouse.get_rel()
-        self.yaw -= mouse_dx * MOUSE_SENSITIVITY
-        self.pitch += mouse_dy * MOUSE_SENSITIVITY
+        self.yaw += mouse_dx * MOUSE_SENSITIVITY
+        self.pitch -= mouse_dy * MOUSE_SENSITIVITY
         self.pitch = max(-MAX_PITCH, min(MAX_PITCH, self.pitch))
 
     def _update(self, dt: float) -> None:
@@ -169,12 +170,8 @@ class FPSGame:
                 self.tracers.remove(tracer)
 
     def _camera_basis(self) -> Tuple[pygame.Vector3, pygame.Vector3]:
-        yaw_rad = math.radians(self.yaw)
-        forward = pygame.Vector3(
-            math.sin(yaw_rad),
-            0.0,
-            -math.cos(yaw_rad),
-        )
+        forward = self._view_direction()
+        forward.y = 0.0
         if forward.length_squared() > 0:
             forward = forward.normalize()
         right = pygame.Vector3(forward.z, 0.0, -forward.x)
@@ -192,10 +189,11 @@ class FPSGame:
     def _fire(self) -> None:
         origin = self.position.copy()
         direction = self._view_direction()
+        tracer_start = origin + direction * 0.2
         hit_target, hit_point = raycast_targets(origin, direction, self.targets)
         tracer_end = hit_point if hit_point is not None else origin + direction * 60.0
         self.tracers.append(
-            Tracer(start=origin, end=tracer_end, ttl=0.12, max_ttl=0.12)
+            Tracer(start=tracer_start, end=tracer_end, ttl=0.12, max_ttl=0.12)
         )
         if hit_target is None:
             return
@@ -224,7 +222,9 @@ class FPSGame:
         draw_floor()
         for target in self.targets:
             draw_cube(target)
+        glDisable(GL_DEPTH_TEST)
         draw_tracers(self.tracers)
+        glEnable(GL_DEPTH_TEST)
 
         draw_crosshair()
         draw_score(self.score)
@@ -338,7 +338,8 @@ def draw_score(score: int) -> None:
     glPushMatrix()
     glLoadIdentity()
 
-    glRasterPos2f(-0.98, 0.9)
+    x_pos = 0.98 - (width / SCREEN_WIDTH) * 2.0
+    glRasterPos2f(x_pos, 0.9)
     glDrawPixels(width, height, 0x1908, 0x1401, text_data)
 
     glPopMatrix()
